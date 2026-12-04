@@ -6,8 +6,8 @@ name: Bilibili
 #   push             - 往 main 推代码时顺带跑一次，方便验证配置改动
 on:
   schedule:
-    # UTC 01:27 == 北京时间 09:27，B 站每日任务 0 点重置，早上跑最稳妥
-    - cron: '27 1 * * *'
+    # UTC 00:00 == 北京时间 08:00，B 站每日任务 0 点重置，早上跑最稳妥
+    - cron: '0 0 * * *'
   workflow_dispatch:
   push:
     branches: [ main ]
