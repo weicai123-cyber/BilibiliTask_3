@@ -9,6 +9,7 @@ import javax.crypto.spec.PSource;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -82,6 +83,10 @@ public final class CookieRefresh {
 
     private static final String ENV_FILE = "build/cookie-refresh.env";
 
+    /** 已解压的响应，替代 HttpResponse&lt;String&gt;（后者不会自动解压） */
+    private record RawResponse(int statusCode, HttpHeaders headers, String body) {
+    }
+
     private static final HttpClient CLIENT = HttpClient.newBuilder()
                                                      .connectTimeout(Duration.ofSeconds(15))
                                                      .followRedirects(HttpClient.Redirect.NORMAL)
@@ -148,7 +153,7 @@ public final class CookieRefresh {
                 System.exit(3);
             }
 
-            HttpResponse<String> refreshResp = postForm(COOKIE_REFRESH,
+            RawResponse refreshResp = postForm(COOKIE_REFRESH,
                     Map.of("csrf", biliJct,
                             "refresh_csrf", refreshCsrf,
                             "source", "main_web",
@@ -223,9 +228,41 @@ public final class CookieRefresh {
                                          .header("Cookie", cookie)
                                          .GET()
                                          .build();
-        String html = CLIENT.send(request, HttpResponse.BodyHandlers.ofString()).body();
+        HttpResponse<byte[]> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        String html = decode(response);
         Matcher m = Pattern.compile("id=\"1-name\"[^>]*>\\s*([0-9a-zA-Z]+)\\s*<").matcher(html);
         return m.find() ? m.group(1) : "";
+    }
+
+    /**
+     * 按 content-encoding 解压响应体再转成 UTF-8 字符串。
+     * <p>
+     * {@code BodyHandlers.ofString()} 不会自动解压：B 站好几个接口（尤其 correspond 页面）
+     * 不管请求头里的 Accept-Encoding 写什么，都强制返回 gzip，直接解码只会得到乱码。
+     */
+    private static String decode(HttpResponse<byte[]> response) throws Exception {
+        byte[] raw = response.body();
+        String encoding = response.headers().firstValue("content-encoding").orElse("").toLowerCase();
+        if (raw.length == 0) {
+            return "";
+        }
+        if (encoding.contains("gzip")) {
+            try (var in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(raw))) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
+        if (encoding.contains("deflate")) {
+            try (var in = new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(raw))) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
+        // 有些网关压缩了却忘了写 content-encoding，按 gzip 魔数兜底
+        if (raw.length > 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B) {
+            try (var in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(raw))) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
+        return new String(raw, StandardCharsets.UTF_8);
     }
 
     /** 调 gh 把新值写回仓库 Secrets */
@@ -268,15 +305,14 @@ public final class CookieRefresh {
                                              .header("Cookie", cookie)
                                              .GET()
                                              .build();
-            String body = CLIENT.send(request, HttpResponse.BodyHandlers.ofString()).body();
-            return JSON.parseObject(body);
+            return JSON.parseObject(decode(CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray())));
         } catch (Exception e) {
             log("⚠️请求失败 " + url + " : " + e.getMessage());
             return null;
         }
     }
 
-    private static HttpResponse<String> postForm(String url, Map<String, String> form,
+    private static RawResponse postForm(String url, Map<String, String> form,
                                                  String cookie, String referer) throws Exception {
         List<String> pairs = new ArrayList<>();
         for (Map.Entry<String, String> entry : form.entrySet()) {
@@ -291,10 +327,11 @@ public final class CookieRefresh {
                                          .header("Cookie", cookie)
                                          .POST(HttpRequest.BodyPublishers.ofString(String.join("&", pairs)))
                                          .build();
-        return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<byte[]> raw = CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        return new RawResponse(raw.statusCode(), raw.headers(), decode(raw));
     }
 
-    private static Map<String, String> parseSetCookie(HttpResponse<String> response) {
+    private static Map<String, String> parseSetCookie(RawResponse response) {
         Map<String, String> cookies = new java.util.HashMap<>();
         for (String header : response.headers().allValues("set-cookie")) {
             int semicolon = header.indexOf(';');
