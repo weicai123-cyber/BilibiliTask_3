@@ -67,3 +67,10 @@ tasks.register('runMain', JavaExec) {
     mainClass = 'top.srcrs.BiliStart'
     classpath = sourceSets.main.runtimeClasspath
 }
+
+tasks.register('refreshCookie', JavaExec) {
+    group = 'application'
+    description = '用 refresh_token 自动续期 B 站 Cookie，并写回 Secrets'
+    mainClass = 'top.srcrs.CookieRefresh'
+    classpath = sourceSets.main.runtimeClasspath
+}

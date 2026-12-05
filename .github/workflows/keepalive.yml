@@ -8,6 +8,13 @@ name: Keepalive
 # 这里每月推一个空提交，把 60 天的计时器重置掉，定时任务就不会被停用。
 # 不喜欢仓库里出现自动提交的话，直接删掉这个文件即可，但记得每隔一段时间
 # 手动 push 一次，或者去 Actions 页面把定时任务重新启用。
+#
+# ⚠️ fork 仓库的坑：fork 里的 GITHUB_TOKEN 默认没有写权限（GitHub 官方说明
+# 「typically you can't grant write access」给 fork 的 GITHUB_TOKEN），
+# 直接用 git push 会 403 失败。所以这里改成优先用自建的 KEEPALIVE_PAT：
+#   1. 生成一个 fine-grained PAT，只给这个仓库 Contents: Read and write
+#   2. 存成 Secrets → KEEPALIVE_PAT
+# 没配 PAT 时本流水线只打一条警告并正常结束（不标红），此时请每月手动 push 一次。
 on:
   schedule:
     # 每月 1 号 UTC 03:13
@@ -23,10 +30,26 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      - name: 检查是否配置了 KEEPALIVE_PAT
+        id: check
+        env:
+          KEEPALIVE_PAT: ${{ secrets.KEEPALIVE_PAT }}
+        run: |
+          if [ -z "$KEEPALIVE_PAT" ]; then
+            echo "::warning::没有配置 KEEPALIVE_PAT，跳过自动 keepalive。fork 的 GITHUB_TOKEN 无写权限，请配置 PAT 或每月手动 push 一次。"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 拉取代码
-        uses: actions/checkout@v4
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v5
+        with:
+          token: ${{ secrets.KEEPALIVE_PAT }}
 
       - name: 推一个空提交保持仓库活跃
+        if: steps.check.outputs.enabled == 'true'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

@@ -159,7 +159,38 @@ SESSDATA | xxxxx
 
 ![](img/运行结果.gif)
 
-之后每天北京时间 `09:27` 会自动执行。
+之后每天北京时间 `08:17` 会自动执行。
+
+## 6. Cookie 一天就失效？把 `ac_time_value` 一起配上（强烈建议）
+
+**这不是过期，是被顶掉了。** B 站网页端每次打开都会调用 `passport-login/web/cookie/refresh`
+轮换 Cookie，一次轮换就让旧的 `SESSDATA` 立刻作废。所以只要你在浏览器里开过 bilibili.com，
+CI 里那份 Cookie 当天就会挂，日志表现为 `💔账户已失效`。
+
+本项目已经内置自动续期：在 CI 里抢在浏览器前面完成轮换，并把新 Cookie 写回 Secrets。
+配置只需要再加两个东西：
+
+1. **`BILI_REFRESH_TOKEN`**：就是浏览器 localStorage 里的 `ac_time_value`。
+   `F12` --> `Application` --> `Local Storage` --> `https://www.bilibili.com` --> 复制 `ac_time_value`。
+   > 找不到这一项说明浏览器还没轮换过，可以先用二维码/密码登录一次再找；实在找不到就先跳过，
+   > 不配它只是不自动续期，任务照常跑。
+2. **`GH_PAT`**：一个 fine-grained PAT，**Repository access** 选 Only select repositories（只勾这个仓库），
+   **Permissions → Repository permissions → Secrets: Read and write**。
+   CI 用它把续期后的新 Cookie 写回 Secrets。
+
+两个都配上之后，`Bilibili` 工作流会先跑 `自动续期 Cookie` 这一步：
+
+| 情况 | 行为 |
+|-|-|
+| Cookie 还新鲜 | 打 `✅当前 Cookie 不需要刷新`，直接跑任务 |
+| 需要轮换 | 换出新 Cookie → 写回 Secrets → 作废旧 Cookie，再跑任务 |
+| 已经 -101 失效 | 打 `💔Cookie 已失效`，这时只能手动换一次 |
+| 没配 `BILI_REFRESH_TOKEN` / `GH_PAT` | 跳过续期，行为和以前一样 |
+
+**写回 Secrets 失败时程序会主动中止、不确认轮换**，旧 Cookie 仍然有效，不会把账号锁死。
+
+> 还有一个更省事的办法：把浏览器里 `ac_time_value` 删掉，网页端就不再轮换 Cookie 了，
+> 那份 Cookie 能安稳用到自然过期（通常几个月）。缺点是同一账号的网页端会保持“不刷新”状态。
 
 # 本地运行
 
@@ -173,6 +204,9 @@ export DEDEUSERID=xxx
 
 # 跑一次
 ./gradlew runMain
+
+# 手动续期一次 Cookie（需要 BILI_REFRESH_TOKEN，可选 GH_PAT/GH_REPO 写回 Secrets）
+./gradlew refreshCookie
 
 # 只编译 + 跑单元测试（不需要 Cookie，不会碰你的账号）
 ./gradlew build

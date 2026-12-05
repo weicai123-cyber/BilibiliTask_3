@@ -6,8 +6,9 @@ name: Bilibili
 #   push             - 往 main 推代码时顺带跑一次，方便验证配置改动
 on:
   schedule:
-    # UTC 00:00 == 北京时间 08:00，B 站每日任务 0 点重置，早上跑最稳妥
-    - cron: '0 0 * * *'
+    # UTC 00:17 == 北京时间 08:17，B 站每日任务 0 点重置，早上跑最稳妥。
+    # 特意错开整点：GitHub 官方文档说明整点是调度高峰，任务会被延迟甚至丢弃。
+    - cron: '17 0 * * *'
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -31,18 +32,52 @@ jobs:
 
     steps:
       - name: 拉取代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 准备 JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
           cache: 'gradle'
 
+      # Cookie 有两种坏法：Secrets 里压根没有（fork 不会继承上游 Secrets），
+      # 或者有但已经过期/被顶下线。这一步把两种情况分开报错，省得靠猜。
+      - name: 检查 Secrets 是否配置
+        env:
+          BILI_JCT: ${{ secrets.BILI_JCT }}
+          SESSDATA: ${{ secrets.SESSDATA }}
+          DEDEUSERID: ${{ secrets.DEDEUSERID }}
+        run: |
+          missing=""
+          if [ -z "$BILI_JCT" ]; then missing="$missing BILI_JCT"; fi
+          if [ -z "$SESSDATA" ]; then missing="$missing SESSDATA"; fi
+          if [ -z "$DEDEUSERID" ]; then missing="$missing DEDEUSERID"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::Secrets 缺失:$missing （Settings → Secrets and variables → Actions 里补上；fork 不会继承上游仓库的 Secrets）"
+            exit 1
+          fi
+          echo "Secrets 已配置：BILI_JCT 长度 ${#BILI_JCT}，SESSDATA 长度 ${#SESSDATA}，DEDEUSERID 长度 ${#DEDEUSERID}"
+          echo "（长度对但任务仍报『账户已失效』，就是 Cookie 过期了，去浏览器重新复制）"
+
+      # B 站网页端每次打开都会轮换 Cookie，旧 SESSDATA 当场作废。
+      # 这一步用 refresh_token 在 CI 里自己轮换并写回 Secrets，抢在浏览器前面。
+      # 没配 BILI_REFRESH_TOKEN / GH_PAT 时会自动跳过，不影响后面的任务。
+      - name: 自动续期 Cookie
+        env:
+          BILI_JCT: ${{ secrets.BILI_JCT }}
+          SESSDATA: ${{ secrets.SESSDATA }}
+          DEDEUSERID: ${{ secrets.DEDEUSERID }}
+          BILI_REFRESH_TOKEN: ${{ secrets.BILI_REFRESH_TOKEN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          chmod +x gradlew
+          ./gradlew refreshCookie --no-daemon --console=plain || true
+
       - name: 执行每日任务
         env:
-          # 必填：B 站 Cookie
+          # 必填：B 站 Cookie（续期成功时会被上面写出的 build/cookie-refresh.env 覆盖）
           BILI_JCT: ${{ secrets.BILI_JCT }}
           SESSDATA: ${{ secrets.SESSDATA }}
           DEDEUSERID: ${{ secrets.DEDEUSERID }}
@@ -56,5 +91,12 @@ jobs:
           # 选填：排查问题时设成 DEBUG
           LOG_LEVEL: ${{ vars.LOG_LEVEL }}
         run: |
+          # 续期步骤会把最新的 Cookie 落在这个文件里，存在就优先用它
+          if [ -f build/cookie-refresh.env ]; then
+            set -a
+            . build/cookie-refresh.env
+            set +a
+            echo "已加载续期后的 Cookie"
+          fi
           chmod +x gradlew
           ./gradlew runMain --no-daemon --console=plain
