@@ -6,11 +6,12 @@ name: Bilibili
 #   push             - 往 main 推代码时顺带跑一次，方便验证配置改动
 on:
   schedule:
-    # UTC 00:00 == 北京时间 08:00，B 站每日任务 0 点重置，早上跑最稳妥。
-    # 注意：GitHub 自己的 cron 对小仓库经常延迟几小时甚至根本不投递，
-    # 所以真正准点的是本机计划任务 BiliTask-Daily-0800 发来的 workflow_dispatch。
-    # 这一条留作兜底，两条同时到也会被下面的 concurrency 合并成一次。
-    - cron: '0 0 * * *'
+    # UTC 00:17 == 北京时间 08:17
+    # 为什么不是整点：GitHub 的 cron 在 :00 排队最严重，低活跃仓库会被延迟数小时
+    # 甚至直接丢弃。本仓库 event=schedule 的历史记录是 0 次，而同期别的 fork
+    # 用的是 :27，都正常跑起来了。所以这里刻意避开整点。
+    # 真正准点靠本机计划任务发的 workflow_dispatch，这一条只是兜底。
+    - cron: '17 0 * * *'
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -97,7 +98,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           chmod +x gradlew
-          ./gradlew refreshCookie --no-daemon --console=plain || true
+          set +e
+          ./gradlew refreshCookie --no-daemon --console=plain
+          rc=$?
+          set -e
+          if [ "$rc" != "0" ]; then
+            echo "::warning::Cookie 自动续期返回 $rc（本次继续用旧 Cookie 跑）"
+          fi
 
       - name: 执行每日任务
         env:
