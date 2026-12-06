@@ -11,7 +11,6 @@
 import base64
 import json
 import os
-import subprocess
 import sys
 import time
 import urllib.parse
@@ -26,7 +25,6 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 API = "https://api.github.com"
 REPO = os.environ["GH_REPO"]
 TOK = os.environ["GH_PAT"].strip()
-PUSH_TOK = (os.environ.get("PUSH_PAT") or "").strip() or TOK
 WAIT_MIN = int(os.environ.get("WAIT_MIN") or "5")
 
 GEN = "https://passport.bilibili.com/x/passport-login/web/qrcode/generate"
@@ -53,23 +51,25 @@ def gh(path, data=None, method="GET"):
     })
 
 
-def publish_qr(png_path, ticket):
-    """把二维码提交到 bili-qr 分支，返回可以直接看的 raw 链接。"""
-    url = f"https://raw.githubusercontent.com/{REPO}/bili-qr/qr.png"
-    try:
-        subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
-        subprocess.run(["git", "config", "user.email",
-                        "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
-        subprocess.run(["git", "checkout", "--orphan", "bili-qr"], check=True)
-        subprocess.run(["git", "rm", "-rf", "--cached", "."], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(["git", "add", "-f", png_path], check=True)
-        subprocess.run(["git", "commit", "-m", f"qr {ticket}"], check=True)
-        remote = f"https://x-access-token:{PUSH_TOK}@github.com/{REPO}.git"
-        subprocess.run(["git", "push", "-f", remote, "HEAD:bili-qr"], check=True)
-    except Exception as e:  # 推不上去也不影响后面扫码
-        print("::warning::二维码分支推送失败:", e)
-    return url
+def qr_blocks(text):
+    """把二维码画成 Unicode 半块字符，直接贴在日志/摘要里就能扫。
+
+    不依赖任何外部图床或分支推送，所以 PAT 只有 Secrets 权限也能用。
+    """
+    q = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(text)
+    q.make(fit=True)
+    m = q.get_matrix()
+    lines = []
+    for y in range(0, len(m), 2):
+        top = m[y]
+        bottom = m[y + 1] if y + 1 < len(m) else [False] * len(top)
+        row = []
+        for x in range(len(top)):
+            t, b = top[x], bottom[x]
+            row.append("\u2588" if t and b else "\u2580" if t else "\u2584" if b else " ")
+        lines.append("".join(row))
+    return lines
 
 
 def put_secret(name, value):
@@ -89,19 +89,16 @@ def main():
     url = g["data"]["url"]
     ticket = g["data"]["qrcode_key"]
 
-    img = qrcode.make(url)
-    img.save("qr.png")
-    raw = publish_qr("qr.png", ticket)
-
+    blocks = qr_blocks(url)
     print("## 用 B 站 App 扫码登录")
-    print(f"![二维码]({raw})")
-    print(f"\n二维码直链：{raw}")
-    print(f"有效期约 {WAIT_MIN} 分钟，扫完请在手机上点「确认登录」。\n")
+    for line in blocks:
+        print(line)
+    print(f"\n有效期约 {WAIT_MIN} 分钟，扫完请在手机上点「确认登录」。\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-        f.write("## 用 B 站 App 扫码登录\n\n")
-        f.write(f"![二维码]({raw})\n\n")
-        f.write(f"二维码直链：{raw}\n\n")
-        f.write("扫完在手机上点「确认登录」，本页面会自动继续。\n")
+        f.write("## 用 B 站 App 扫码登录\n\n```\n")
+        f.write("\n".join(blocks))
+        f.write("\n```\n\n扫完在手机上点「确认登录」，本页面会自动继续。\n\n")
+        f.write(f"如果块状二维码扫不出来，点这里用链接登录：{url}\n")
 
     deadline = time.time() + WAIT_MIN * 60
     last = None
@@ -124,10 +121,16 @@ def main():
         return 1
 
     data = p["data"]
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(data["url"]).query)
-    sess = q.get("SESSDATA", [""])[0]
-    jct = q.get("bili_jct", [""])[0]
-    dede = q.get("DedeUserID", [""])[0]
+    # 注意：这里不能 unquote。浏览器复制出来、以及 B 站 Set-Cookie 给的 SESSDATA
+    # 都是 percent-encoded 的（值里带 %2C），解码后反而和别处不一致。
+    q = {}
+    for part in urllib.parse.urlparse(data["url"]).query.split("&"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            q[k] = v
+    sess = q.get("SESSDATA", "")
+    jct = q.get("bili_jct", "")
+    dede = q.get("DedeUserID", "")
     refresh = data.get("refresh_token", "")
     if not (sess and jct and dede):
         print("::error::扫码成功但没拿到 Cookie:", data)
