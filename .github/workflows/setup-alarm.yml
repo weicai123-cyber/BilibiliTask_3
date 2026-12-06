@@ -1,0 +1,51 @@
+name: 一次性：把 PAT 写进本仓库当闹钟密钥
+
+# 只跑一次。把 GH_PAT 加密后写入 weicai123-cyber/tieba-checkin 的
+# BILI_DISPATCH_PAT，供那边每天 08:00 的闹钟调用 B 站任务。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 装依赖
+        run: pip install --quiet pynacl
+
+      - name: 写入 BILI_DISPATCH_PAT
+        env:
+          PAT: ${{ secrets.GH_PAT }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, urllib.request
+          from nacl.public import PublicKey, SealedBox
+
+          tok = os.environ["PAT"].strip()
+          repo = "weicai123-cyber/tieba-checkin"
+
+          def api(path, data=None, method="GET"):
+              body = json.dumps(data).encode() if data is not None else None
+              req = urllib.request.Request(
+                  "https://api.github.com" + path, data=body, method=method,
+                  headers={"Authorization": "Bearer " + tok,
+                           "Accept": "application/vnd.github+json",
+                           "X-GitHub-Api-Version": "2022-11-28",
+                           "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.loads(r.read().decode() or "{}")
+
+          pk = api("/repos/" + repo + "/actions/secrets/public-key")
+          sealed = SealedBox(PublicKey(base64.b64decode(pk["key"]))).encrypt(tok.encode())
+          api("/repos/" + repo + "/actions/secrets/BILI_DISPATCH_PAT",
+              {"encrypted_value": base64.b64encode(sealed).decode(),
+               "key_id": pk["key_id"]}, "PUT")
+          print("OK: BILI_DISPATCH_PAT -> " + repo)
+          PY
