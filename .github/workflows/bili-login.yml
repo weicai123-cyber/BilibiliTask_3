@@ -46,7 +46,6 @@ jobs:
       - name: 扫码并写回 Secrets
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
-          PUSH_PAT: ${{ secrets.KEEPALIVE_PAT }}
           GH_REPO: ${{ github.repository }}
           WAIT_MIN: ${{ inputs.wait_minutes }}
         run: python .github/scripts/bili_login.py
