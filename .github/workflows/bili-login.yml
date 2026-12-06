@@ -41,7 +41,7 @@ jobs:
           python-version: '3.12'
 
       - name: 装依赖
-        run: pip install --quiet qrcode pynacl
+        run: pip install --quiet "qrcode[pil]" pynacl
 
       - name: 扫码并写回 Secrets
         env:
