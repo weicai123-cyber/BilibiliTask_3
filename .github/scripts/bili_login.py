@@ -11,6 +11,8 @@
 import base64
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -72,6 +74,31 @@ def qr_blocks(text):
     return lines
 
 
+def publish_qr(png_path, ticket):
+    """把二维码单独推一个 bili-qr 分支，返回能直接在网页里显示的 raw 链接。
+
+    用临时目录 + 独立仓库，不碰当前 checkout。
+    """
+    raw = f"https://raw.githubusercontent.com/{REPO}/bili-qr/qr.png?t={ticket[:8]}"
+    tmp = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "qrpkg")
+    try:
+        os.makedirs(tmp, exist_ok=True)
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        shutil.copy(png_path, os.path.join(tmp, "qr.png"))
+        subprocess.run(["git", "-C", tmp, "add", "qr.png"], check=True)
+        subprocess.run(["git", "-C", tmp, "-c", "user.name=github-actions[bot]",
+                        "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                        "commit", "-q", "-m", f"qr {ticket[:8]}"], check=True)
+        remote = f"https://x-access-token:{TOK}@github.com/{REPO}.git"
+        subprocess.run(["git", "-C", tmp, "push", "-q", "-f", remote, "HEAD:bili-qr"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"二维码图片已推到 bili-qr 分支：{raw}", flush=True)
+        return raw
+    except Exception as e:
+        print("::warning::二维码图片推送失败（不影响下面的文字二维码）:", e, flush=True)
+        return None
+
+
 def put_secret(name, value):
     pk = gh(f"/repos/{REPO}/actions/secrets/public-key")
     sealed = SealedBox(PublicKey(base64.b64decode(pk["key"]))).encrypt(value.encode())
@@ -89,16 +116,28 @@ def main():
     url = g["data"]["url"]
     ticket = g["data"]["qrcode_key"]
 
+    qrcode.make(url).save("qr.png")
+    raw = publish_qr("qr.png", ticket)
     blocks = qr_blocks(url)
-    print("## 用 B 站 App 扫码登录")
+
+    summary = open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8")
+    summary.write("## 用 B 站 App 扫码登录\n\n")
+    if raw:
+        summary.write(f'<img src="{raw}" width="320" alt="二维码">\n\n')
+        summary.write(f"图片打不开就用这个链接：{raw}\n\n")
+    summary.write(f"有效期约 {WAIT_MIN} 分钟，扫完在手机上点「确认登录」。\n\n")
+    summary.write("---\n\n<details><summary>文字版二维码（图片打不开时用）</summary>\n\n```\n")
+    summary.write("\n".join(blocks))
+    summary.write("\n```\n\n</details>\n\n")
+    summary.write(f"实在都不行，手机浏览器直接打开：{url}\n")
+    summary.flush()
+
+    print("## 用 B 站 App 扫码登录", flush=True)
+    if raw:
+        print(f"二维码图片：{raw}", flush=True)
     for line in blocks:
-        print(line)
-    print(f"\n有效期约 {WAIT_MIN} 分钟，扫完请在手机上点「确认登录」。\n")
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-        f.write("## 用 B 站 App 扫码登录\n\n```\n")
-        f.write("\n".join(blocks))
-        f.write("\n```\n\n扫完在手机上点「确认登录」，本页面会自动继续。\n\n")
-        f.write(f"如果块状二维码扫不出来，点这里用链接登录：{url}\n")
+        print(line, flush=True)
+    print(f"\n有效期约 {WAIT_MIN} 分钟，扫完请在手机上点「确认登录」。\n", flush=True)
 
     deadline = time.time() + WAIT_MIN * 60
     last = None
@@ -110,14 +149,14 @@ def main():
         msg = {86101: "等待扫码…", 86090: "已扫码，等待手机上确认…",
                86038: "二维码已过期"}.get(code, str(p))
         if msg != last:
-            print(msg)
+            print(msg, flush=True)
             last = msg
         if code == 86038:
-            print("::error::二维码过期了，重新跑一次这个工作流即可")
+            print("::error::二维码过期了，重新跑一次这个工作流即可", flush=True)
             return 1
         time.sleep(3)
     else:
-        print("::error::等待超时，重新跑一次这个工作流即可")
+        print("::error::等待超时，重新跑一次这个工作流即可", flush=True)
         return 1
 
     data = p["data"]
@@ -133,19 +172,19 @@ def main():
     dede = q.get("DedeUserID", "")
     refresh = data.get("refresh_token", "")
     if not (sess and jct and dede):
-        print("::error::扫码成功但没拿到 Cookie:", data)
+        print("::error::扫码成功但没拿到 Cookie:", data, flush=True)
         return 1
 
-    print("\n登录成功，写入 Secrets：")
+    print("\n登录成功，写入 Secrets：", flush=True)
     put_secret("SESSDATA", sess)
     put_secret("BILI_JCT", jct)
     put_secret("DEDEUSERID", dede)
     if refresh:
         put_secret("BILI_REFRESH_TOKEN", refresh)
 
-    print("\n✅ 完成。这次是 CI 自己的登录会话，跟你浏览器互不干扰。")
-    print("⚠️ 注意：之后别再在同一个浏览器里登录这个 B 站账号，"
-          "否则浏览器会轮换 Cookie，把 CI 这份顶掉。")
+    print("\n✅ 完成。这次是 CI 自己的登录会话，跟你浏览器互不干扰。", flush=True)
+    print("⚠️ 之后别再在同一个浏览器里登录这个账号，否则浏览器会把 CI 这份顶掉。",
+          flush=True)
     return 0
 
 
