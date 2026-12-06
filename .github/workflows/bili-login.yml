@@ -1,0 +1,52 @@
+name: 扫码登录（换 Cookie）
+
+# 用途：B 站 Cookie 失效时，跑一次这个工作流，用手机扫码登录，
+# 新的 SESSDATA / bili_jct / DedeUserID / refresh_token 会自动写回 Secrets。
+#
+# 为什么要在 CI 里登录：B 站网页端每次打开都会轮换 Cookie，浏览器里那份
+# 永远和 CI 里那份互相顶。让 CI 自己登录一次，就变成它自己的会话，
+# 你在浏览器里怎么登都不会影响它。
+#
+# 需要 Secrets：GH_PAT（要有 Secrets: Read and write + Contents: Read and write）
+
+on:
+  workflow_dispatch:
+    inputs:
+      wait_minutes:
+        description: '二维码等待分钟数'
+        required: false
+        default: '8'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bili-login
+  cancel-in-progress: true
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 装依赖
+        run: pip install --quiet qrcode pynacl
+
+      - name: 扫码并写回 Secrets
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          PUSH_PAT: ${{ secrets.KEEPALIVE_PAT }}
+          GH_REPO: ${{ github.repository }}
+          WAIT_MIN: ${{ inputs.wait_minutes }}
+        run: python .github/scripts/bili_login.py
