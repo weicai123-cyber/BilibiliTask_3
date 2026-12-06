@@ -60,6 +60,28 @@ jobs:
           echo "Secrets 已配置：BILI_JCT 长度 ${#BILI_JCT}，SESSDATA 长度 ${#SESSDATA}，DEDEUSERID 长度 ${#DEDEUSERID}"
           echo "（长度对但任务仍报『账户已失效』，就是 Cookie 过期了，去浏览器重新复制）"
 
+      # 自动续期要靠 GH_PAT 把新 Cookie 写回 Secrets。这个 PAT 权限不够时续期会
+      # 悄悄失败（下面那步是 `|| true`），Cookie 就又只能撑到浏览器下一次轮换。
+      # 这里先探一下：能读 Secrets 列表，通常就意味着能写。
+      - name: 检查 GH_PAT 能否写回 Secrets
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$GH_PAT" ]; then
+            echo "::warning::没有配置 GH_PAT，自动续期会被跳过，Cookie 一旦被浏览器轮换就失效"
+            exit 0
+          fi
+          code=$(curl -s -o /tmp/secrets.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/actions/secrets")
+          if [ "$code" = "200" ]; then
+            echo "GH_PAT 权限正常（可读写 Secrets）"
+          else
+            echo "::warning::GH_PAT 读 Secrets 返回 HTTP $code，自动续期写不回去。请给这个 PAT 加 Secrets: Read and write 权限"
+          fi
+
       # B 站网页端每次打开都会轮换 Cookie，旧 SESSDATA 当场作废。
       # 这一步用 refresh_token 在 CI 里自己轮换并写回 Secrets，抢在浏览器前面。
       # 没配 BILI_REFRESH_TOKEN / GH_PAT 时会自动跳过，不影响后面的任务。
