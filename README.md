@@ -159,7 +159,10 @@ SESSDATA | xxxxx
 
 ![](img/运行结果.gif)
 
-之后每天北京时间 `08:17` 会自动执行。
+之后每天北京时间 `08:00` 会自动执行。
+
+> ⚠️ 实测 GitHub 自己的 `schedule` 对低活跃小仓库会延迟几小时、甚至整天不投递（同一时段大仓库的 cron 正常，本仓库 `event=schedule` 记录是 0）。
+> 所以仓库里的 cron 只是兜底，真正准点的是本机 Windows 计划任务 `BiliTask-Daily-0800`，每天 08:00 调一次 GitHub API 的 `workflow_dispatch`。
 
 ## 6. Cookie 一天就失效？把 `ac_time_value` 一起配上（强烈建议）
 
