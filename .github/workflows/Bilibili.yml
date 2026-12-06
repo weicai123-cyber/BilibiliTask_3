@@ -6,9 +6,11 @@ name: Bilibili
 #   push             - 往 main 推代码时顺带跑一次，方便验证配置改动
 on:
   schedule:
-    # UTC 00:17 == 北京时间 08:17，B 站每日任务 0 点重置，早上跑最稳妥。
-    # 特意错开整点：GitHub 官方文档说明整点是调度高峰，任务会被延迟甚至丢弃。
-    - cron: '17 0 * * *'
+    # UTC 00:00 == 北京时间 08:00，B 站每日任务 0 点重置，早上跑最稳妥。
+    # 注意：GitHub 自己的 cron 对小仓库经常延迟几小时甚至根本不投递，
+    # 所以真正准点的是本机计划任务 BiliTask-Daily-0800 发来的 workflow_dispatch。
+    # 这一条留作兜底，两条同时到也会被下面的 concurrency 合并成一次。
+    - cron: '0 0 * * *'
   workflow_dispatch:
   push:
     branches: [ main ]
