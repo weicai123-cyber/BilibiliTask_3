@@ -12,6 +12,7 @@ on:
     # 用的是 :27，都正常跑起来了。所以这里刻意避开整点。
     # 真正准点靠本机计划任务发的 workflow_dispatch，这一条只是兜底。
     - cron: '17 0 * * *'
+    - cron: '27 7 * * *'  # 临时验证
   workflow_dispatch:
   push:
     branches: [ main ]
